@@ -4,6 +4,8 @@
 
 A small cat in the menu bar or taskbar of your Mac, Windows PC or Linux computer (or a plain circle, if you prefer). It shows what Claude Code is doing in the terminal, VS Code and the Code tab of the Claude app. Connect your computers, and each cat shows the sessions of the others too.
 
+![The cat turns red and goes pspsps when Claude asks something. A click on it leads to the session](brand/demo.gif)
+
 Pspsps is an unofficial tool. It is not made or endorsed by Anthropic.
 
 | Colour | Meaning |
