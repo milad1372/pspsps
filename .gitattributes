@@ -1,0 +1,4 @@
+# The same bytes on every system: the tests check signatures.
+* text=auto eol=lf
+*.exe -text
+*.minisig -text

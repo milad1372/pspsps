@@ -1,0 +1,5 @@
+target/
+*.log
+assets/My *
+mac/My *
+.DS_Store

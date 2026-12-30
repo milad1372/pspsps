@@ -1,0 +1,129 @@
+# Builds the downloads for every system. Pushing a tag such as v3.1.0 also makes a draft release from them,
+# which nobody else sees until you publish it. `bash release.sh 3.8.0` does all of that, and signs the downloads
+# on your own computer: the key for that is never here. "Run workflow" only builds.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    env:
+      # Optional. With these secrets, macOS opens the app without a warning. They need Apple's paid developer account.
+      CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+      CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+      SIGN_ID: ${{ secrets.MAC_SIGN_ID }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable
+      - run: cargo test --locked
+      - name: Build for Apple silicon and Intel
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output pspsps target/aarch64-apple-darwin/release/pspsps target/x86_64-apple-darwin/release/pspsps
+      - name: Get the signing certificate ready
+        if: env.CERTIFICATE != ''
+        run: |
+          chain="$RUNNER_TEMP/sign.keychain-db"
+          pass="$(uuidgen)"
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security create-keychain -p "$pass" "$chain"
+          security set-keychain-settings -lut 3600 "$chain"
+          security unlock-keychain -p "$pass" "$chain"
+          security import "$RUNNER_TEMP/sign.p12" -k "$chain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$chain" > /dev/null
+          security list-keychains -d user -s "$chain" login.keychain-db
+          rm "$RUNNER_TEMP/sign.p12"
+      - name: Make the app
+        run: |
+          mkdir out
+          bash mac/bundle.sh pspsps out
+          ditto -c -k --keepParent out/Pspsps.app Pspsps-mac.zip
+      - name: Let Apple check the app
+        if: env.CERTIFICATE != ''
+        run: |
+          xcrun notarytool submit Pspsps-mac.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple out/Pspsps.app
+          ditto -c -k --keepParent out/Pspsps.app Pspsps-mac.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: Pspsps-mac.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    env:
+      # The program then needs no extra files from Microsoft.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: Copy-Item target/release/pspsps.exe Pspsps.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: Pspsps.exe
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: x86_64 }
+          - { os: ubuntu-22.04-arm, name: aarch64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: |
+          mkdir pspsps
+          cp target/release/pspsps pspsps/
+          cp linux-readme.txt pspsps/README.txt
+          tar czf pspsps-linux-${{ matrix.name }}.tar.gz pspsps
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.name }}
+          path: pspsps-linux-${{ matrix.name }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect the licences of what is built in
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          mkdir files
+          python3 release/third_party.py > files/THIRD-PARTY.txt
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd files
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$TAG" * --repo "$GITHUB_REPOSITORY" --draft --title "Pspsps $TAG" --generate-notes

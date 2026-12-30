@@ -1,0 +1,13 @@
+# The author's tool: makes the key and signs the downloads. It is not part of the app. `bash release.sh` runs it.
+[package]
+name = "release"
+version = "1.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+minisign = "0.11"
+
+[profile.release]
+strip = true
